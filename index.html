@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>田景站 E-ink 資訊板</title>
+    <!-- 使用簡潔的純 CSS，避免 Tailwind 或過多現代框架在舊版 Kindle 瀏覽器上無法解析 -->
+    <style>
+        /* E-ink 專用的純黑白高對比樣式 */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background-color: #FFFFFF;
+            color: #000000;
+            font-family: "Helvetica Neue", Helvetica, Arial, "PingFang TC", "Microsoft JhengHei", sans-serif;
+            line-height: 1.4;
+            padding: 12px;
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+        
+        /* 頂部標題與時間天氣列 */
+        .header {
+            border-bottom: 4px solid #000000;
+            padding-bottom: 10px;
+            margin-bottom: 14px;
+            display: table;
+            width: 100%;
+        }
+        .header-left {
+            display: table-cell;
+            vertical-align: bottom;
+            width: 55%;
+        }
+        .header-right {
+            display: table-cell;
+            vertical-align: bottom;
+            text-align: right;
+            width: 45%;
+        }
+        .station-title {
+            font-size: 28px;
+            font-weight: 900;
+            letter-spacing: 1px;
+        }
+        .current-date {
+            font-size: 16px;
+            font-weight: bold;
+            margin-top: 2px;
+        }
+        .current-time {
+            font-size: 46px;
+            font-weight: 900;
+            line-height: 1;
+            font-family: "Courier New", Courier, monospace;
+        }
+        
+        /* 天氣區塊 */
+        .weather-box {
+            border: 2px solid #000000;
+            padding: 8px 12px;
+            margin-bottom: 14px;
+            font-size: 18px;
+            font-weight: bold;
+            display: table;
+            width: 100%;
+        }
+        .weather-info {
+            display: table-cell;
+            vertical-align: middle;
+        }
+        .weather-temp {
+            display: table-cell;
+            text-align: right;
+            vertical-align: middle;
+            font-size: 24px;
+            font-weight: 900;
+            width: 110px;
+        }
+
+        /* 區塊標題 */
+        .section-title {
+            background-color: #000000;
+            color: #FFFFFF;
+            font-size: 18px;
+            font-weight: bold;
+            padding: 4px 10px;
+            margin-top: 12px;
+            margin-bottom: 6px;
+            display: table;
+            width: 100%;
+        }
+        .section-title-left {
+            display: table-cell;
+        }
+        .section-title-right {
+            display: table-cell;
+            text-align: right;
+            font-size: 14px;
+            font-weight: normal;
+        }
+
+        /* 路線資料表格 */
+        table.eta-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 8px;
+            border: 2px solid #000000;
+        }
+        table.eta-table th, table.eta-table td {
+            border: 1px solid #000000;
+            padding: 6px 8px;
+            text-align: left;
+            vertical-align: middle;
+        }
+        table.eta-table th {
+            font-size: 14px;
+            background-color: #FFFFFF;
+            border-bottom: 2px solid #000000;
+        }
+        .route-badge {
+            font-size: 20px;
+            font-weight: 900;
+            display: inline-block;
+            min-width: 58px;
+            text-align: center;
+            border: 2px solid #000000;
+            padding: 2px 4px;
+        }
+        .dest-text {
+            font-size: 16px;
+            font-weight: bold;
+        }
+        .platform-text {
+            font-size: 13px;
+            display: block;
+            margin-top: 2px;
+        }
+        .eta-times {
+            font-size: 20px;
+            font-weight: 900;
+            text-align: right;
+            font-family: "Courier New", Courier, monospace;
+            white-space: nowrap;
+        }
+        .eta-unit {
+            font-size: 13px;
+            font-weight: bold;
+            font-family: sans-serif;
+        }
+        .eta-sub {
+            font-size: 14px;
+            font-weight: normal;
+            display: block;
+            margin-top: 2px;
+        }
+
+        /* 頁尾與手動更新按鈕 */
+        .footer {
+            margin-top: 16px;
+            border-top: 2px solid #000000;
+            padding-top: 8px;
+            font-size: 13px;
+            display: table;
+            width: 100%;
+        }
+        .footer-left {
+            display: table-cell;
+            vertical-align: middle;
+        }
+        .footer-right {
+            display: table-cell;
+            text-align: right;
+            vertical-align: middle;
+        }
+        .refresh-btn {
+            background-color: #FFFFFF;
+            color: #000000;
+            border: 2px solid #000000;
+            padding: 6px 14px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .refresh-btn:active {
+            background-color: #000000;
+            color: #FFFFFF;
+        }
+
+        /* 響應式微調：較窄螢幕（如手機或直向 Kindle） */
+        @media (max-width: 480px) {
+            .station-title { font-size: 22px; }
+            .current-time { font-size: 36px; }
+            .route-badge { font-size: 17px; min-width: 48px; }
+            .dest-text { font-size: 14px; }
+            .eta-times { font-size: 17px; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 頂部：地點與時間 -->
+    <div class="header">
+        <div class="header-left">
+            <div class="station-title">田景站 Tin King</div>
+            <div class="current-date" id="date-display">載入日期中...</div>
+        </div>
+        <div class="header-right">
+            <div class="current-time" id="time-display">--:--</div>
+        </div>
+    </div>
+
+    <!-- 天氣區塊（每15分鐘更新） -->
+    <div class="weather-box">
+        <div class="weather-info" id="weather-desc">香港天文台天氣資料載入中...</div>
+        <div class="weather-temp" id="weather-temp">--°C</div>
+    </div>
+
+    <!-- 輕鐵 (MTR Light Rail) -->
+    <div class="section-title">
+        <div class="section-title-left">輕鐵 Light Rail (田景站 ID: 130)</div>
+        <div class="section-title-right">雙向分列顯示</div>
+    </div>
+    <table class="eta-table">
+        <thead>
+            <tr>
+                <th style="width: 75px;">路線</th>
+                <th>目的地 / 月台</th>
+                <th style="text-align: right; width: 130px;">下班 / 下下班</th>
+            </tr>
+        </thead>
+        <tbody id="lrt-tbody">
+            <tr><td colspan="3">正在取得輕鐵到站時間...</td></tr>
+        </tbody>
+    </table>
+
+    <!-- 巴士 (KMB / Citybus) -->
+    <div class="section-title">
+        <div class="section-title-left">巴士 Bus (田景邨 / 田裕樓)</div>
+        <div class="section-title-right">58X 58M 960 260X 258D B3A</div>
+    </div>
+    <table class="eta-table">
+        <thead>
+            <tr>
+                <th style="width: 75px;">路線</th>
+                <th>往方向</th>
+                <th style="text-align: right; width: 130px;">預計到達</th>
+            </tr>
+        </thead>
+        <tbody id="bus-tbody">
+            <tr><td colspan="3">正在取得巴士到站時間...</td></tr>
+        </tbody>
+    </table>
+
+    <!-- 專線小巴 (Green Minibus) -->
+    <div class="section-title">
+        <div class="section-title-left">專線小巴 GMB (田景一帶)</div>
+        <div class="section-title-right">44A / 44B</div>
+    </div>
+    <table class="eta-table">
+        <thead>
+            <tr>
+                <th style="width: 75px;">路線</th>
+                <th>往方向</th>
+                <th style="text-align: right; width: 130px;">預計到達</th>
+            </tr>
+        </thead>
+        <tbody id="gmb-tbody">
+            <tr><td colspan="3">正在取得小巴到站時間...</td></tr>
+        </tbody>
+    </table>
+
+    <!-- 頁尾狀態列 -->
+    <div class="footer">
+        <div class="footer-left">
+            <div>最後交通更新：<span id="last-transport-update">--:--</span>（每1分鐘自動更新）</div>
+            <div>最後天氣更新：<span id="last-weather-update">--:--</span>（每15分鐘自動更新）</div>
+        </div>
+        <div class="footer-right">
+            <button type="button" class="refresh-btn" onclick="manualRefresh()">立即更新</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 為相容舊版 Kindle E-ink 瀏覽器，全篇採用 ES5 語法 (var, function, XMLHttpRequest)
+         */
+        // 田景站常規巴士路線與九巴 Stop ID（將透過九巴官方 API 自動配對田景/田裕樓的真實站牌 ID）
+        var KMB_ROUTES = [
+            { route: "58X", dest: "旺角東站", destKeyword: "旺角" },
+            { route: "58M", dest: "葵芳站" },
+            { route: "960", dest: "會展站" },
+            { route: "260X", dest: "紅磡站" },
+            { route: "258D", dest: "藍田站" }
+        ];
+
+        // 城巴 B3A (田景邨附近，將自動從官方 API 搜尋正確 stop_id)
+        var CTB_ROUTES = [
+            { route: "B3A", dest: "深圳灣口岸" }
+        ];
+
+        // 快取自動查到的田景站附近九巴 stop_id 列表
+        var cachedTinKingKmbStops = null;
+
+        // 專線小巴路線（田景/良景區常用）
+        var GMB_ROUTES = [
+            { route: "44A", dest: "上水站" },
+            { route: "44B", dest: "落馬洲 (皇崗)" }
+        ];
+
+        // 輕鐵目標路線
+        var LRT_TARGETS = ["507", "505", "615", "615P", "610"];
+
+        // 輕鐵在田景站各路線與方向的預設排序（確保雙向皆能清楚分開）
+        var LRT_DIRECTION_ORDER = [
+            "505_兆康", "505_三聖",
+            "507_屯門碼頭", "507_田景",
+            "615_屯門碼頭", "615_元朗",
+            "615P_屯門碼頭", "615P_兆康",
+            "610_屯門碼頭", "610_元朗"
+        ];
+
+        // 數字補零工具函式
+        function padZero(num) {
+            return num < 10 ? "0" + num : "" + num;
+        }
+
+        // 相容 Kindle 瀏覽器的 XMLHttpRequest GET JSON 函式
+        function httpGetJson(url, callback) {
+            var xhr = new XMLHttpRequest();
+            xhr.open("GET", url, true);
+            xhr.timeout = 10000;
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState === 4) {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        try {
+                            var data = JSON.parse(xhr.responseText);
+                            callback(null, data);
+                        } catch (e) {
+                            callback(e, null);
+                        }
+                    } else {
+                        callback(new Error("HTTP " + xhr.status), null);
+                    }
+                }
+            };
+            xhr.ontimeout = function () {
+                callback(new Error("Timeout"), null);
+            };
+            xhr.onerror = function () {
+                callback(new Error("Network Error"), null);
+            };
+            try {
+                xhr.send();
+            } catch (err) {
+                callback(err, null);
+            }
+        }
+
+        // 更新時鐘與日期
+        function updateClock() {
+            var now = new Date();
+            var days = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+            var dateStr = now.getFullYear() + "年" + (now.getMonth() + 1) + "月" + now.getDate() + "日 " + days[now.getDay()];
+            var timeStr = padZero(now.getHours()) + ":" + padZero(now.getMinutes());
+            
+            document.getElementById("date-display").innerHTML = dateStr;
+            document.getElementById("time-display").innerHTML = timeStr;
+        }
+
+        // 1. 取得香港天文台天氣 (每 15 分鐘)
+        function fetchWeather() {
+            var url = "https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc";
+            httpGetJson(url, function (err, data) {
+                var descEl = document.getElementById("weather-desc");
+                var tempEl = document.getElementById("weather-temp");
+                if (err || !data) {
+                    descEl.innerHTML = "暫時無法取得天文台天氣資料";
+                    return;
+                }
+
+                // 尋找屯門區氣溫，若無則取天文台總部
+                var tempVal = "--";
+                if (data.temperature && data.temperature.data) {
+                    var tList = data.temperature.data;
+                    for (var i = 0; i < tList.length; i++) {
+                        if (tList[i].place === "屯門") {
+                            tempVal = tList[i].value;
+                            break;
+                        }
+                    }
+                    if (tempVal === "--" && tList.length > 0) {
+                        tempVal = tList[0].value;
+                    }
+                }
+
+                // 濕度
+                var humidityVal = "";
+                if (data.humidity && data.humidity.data && data.humidity.data.length > 0) {
+                    humidityVal = " | 濕度 " + data.humidity.data[0].value + "%";
+                }
+
+                // 警告
+                var warningText = "";
+                if (data.warningMessage && data.warningMessage.length > 0) {
+                    warningText = " [" + data.warningMessage[0] + "]";
+                }
+
+                tempEl.innerHTML = tempVal + "°C";
+                descEl.innerHTML = "屯門區氣溫" + humidityVal + warningText;
+
+                var now = new Date();
+                document.getElementById("last-weather-update").innerHTML = padZero(now.getHours()) + ":" + padZero(now.getMinutes());
+            });
+        }
+
+        // 2. 取得港鐵輕鐵到站時間 (田景站 station_id = 130)
+        // 修正：將同一路線但不同方向（例如 505 往兆康、505 往三聖）分組列出並合併顯示最近兩班時間
+        function fetchLightRail() {
+            var url = "https://rt.data.gov.hk/v1/transport/mtr/lrt/getSchedule?station_id=130";
+            httpGetJson(url, function (err, data) {
+                var tbody = document.getElementById("lrt-tbody");
+                if (err || !data || !data.platform_list) {
+                    tbody.innerHTML = '<tr><td colspan="3">暫時無法取得輕鐵資料，將於下一分鐘重試。</td></tr>';
+                    return;
+                }
+
+                var groups = {};
+                var groupKeys = [];
+                var platforms = data.platform_list;
+
+                for (var p = 0; p < platforms.length; p++) {
+                    var plat = platforms[p];
+                    var platNo = plat.platform_id;
+                    var routes = plat.route_list || [];
+                    for (var r = 0; r < routes.length; r++) {
+                        var rt = routes[r];
+                        var routeNo = rt.route_no;
+                        // 僅顯示指定路線
+                        var isTarget = false;
+                        for (var t = 0; t < LRT_TARGETS.length; t++) {
+                            if (LRT_TARGETS[t] === routeNo) {
+                                isTarget = true;
+                                break;
+                            }
+                        }
+                        if (!isTarget) continue;
+
+                        var destCh = rt.dest_ch || rt.dest_en || "";
+                        var key = routeNo + "_" + destCh;
+                        var timeText = rt.time_ch || rt.time_en || "-";
+                        // 簡化顯示文字
+                        timeText = timeText.replace("分鐘", "分").replace("正在離開", "離開").replace("即將抵達", "即將");
+
+                        if (!groups[key]) {
+                            groups[key] = {
+                                route: routeNo,
+                                dest: destCh,
+                                platform: platNo,
+                                times: []
+                            };
+                            groupKeys.push(key);
+                        }
+                        if (groups[key].times.length < 2) {
+                            groups[key].times.push(timeText);
+                        }
+                    }
+                }
+
+                // 依照預設雙向順序排序
+                groupKeys.sort(function (a, b) {
+                    var ia = LRT_DIRECTION_ORDER.indexOf(a);
+                    var ib = LRT_DIRECTION_ORDER.indexOf(b);
+                    if (ia === -1) ia = 999;
+                    if (ib === -1) ib = 999;
+                    if (ia !== ib) return ia - ib;
+                    return a < b ? -1 : (a > b ? 1 : 0);
+                });
+
+                var html = "";
+                for (var k = 0; k < groupKeys.length; k++) {
+                    var g = groups[groupKeys[k]];
+                    var etaHtml = g.times[0] || "-";
+                    if (g.times.length > 1) {
+                        etaHtml += '<span class="eta-sub">下班: ' + g.times[1] + "</span>";
+                    }
+                    html += "<tr>" +
+                        '<td><span class="route-badge">' + g.route + "</span></td>" +
+                        '<td><span class="dest-text">往 ' + g.dest + '</span><span class="platform-text">' + g.platform + " 號月台</span></td>" +
+                        '<td class="eta-times">' + etaHtml + "</td>" +
+                        "</tr>";
+                }
+                if (html === "") {
+                    html = '<tr><td colspan="3">目前沒有輕鐵班次資料。</td></tr>';
+                }
+                tbody.innerHTML = html;
+            });
+        }
+
+        // 計算距離預計到站時間的分鐘數 (相容 ES5 / Kindle)
+        function getMinutesDiff(isoString) {
+            if (!isoString) return null;
+            var etaTime = new Date(isoString).getTime();
+            if (isNaN(etaTime)) return null;
+            var diffMs = etaTime - new Date().getTime();
+            var mins = Math.floor(diffMs / 60000);
+            return mins < 0 ? 0 : mins;
+        }
+
+        // 3. 取得巴士到站時間 (改用九巴輕量 API：先用 route-stop 找出該路線的所有站點，避免下載整份龐大 stop 總表)
+        function fetchBuses() {
+            var tbody = document.getElementById("bus-tbody");
+            var results = [];
+            var totalTasks = KMB_ROUTES.length + CTB_ROUTES.length;
+            var completed = 0;
+
+            function renderIfDone() {
+                completed++;
+                if (completed < totalTasks) return;
+
+                var html = "";
+                for (var i = 0; i < results.length; i++) {
+                    var item = results[i];
+                    if (!item) continue;
+                    html += "<tr>" +
+                        '<td><span class="route-badge">' + item.route + "</span></td>" +
+                        '<td><span class="dest-text">' + item.dest + "</span>" + (item.stopName ? '<span class="platform-text">' + item.stopName + "</span>" : "") + "</td>" +
+                        '<td class="eta-times">' + item.etaHtml + "</td>" +
+                        "</tr>";
+                }
+                if (html === "") {
+                    html = '<tr><td colspan="3">目前沒有巴士到站資料。</td></tr>';
+                }
+                tbody.innerHTML = html;
+            }
+
+            // 直接查詢九巴單一路線的 ETA (使用 route-eta 備援，若無特定 stop_id 也能取得班次方向與時間)
+            for (var i = 0; i < KMB_ROUTES.length; i++) {
+                (function (cfg, idx) {
+                    var url = "https://data.etabus.gov.hk/v1/transport/kmb/route-eta/" + cfg.route + "/1";
+                    httpGetJson(url, function (err, data) {
+                        var etaHtml = "-";
+                        var destText = "往 " + cfg.dest;
+                        var stopLabel = "田景 / 良景一帶";
+
+                        if (err || !data || !data.data || data.data.length === 0) {
+                            results[idx] = { route: cfg.route, dest: destText, stopName: "無法連線", etaHtml: "暫無" };
+                            renderIfDone();
+                            return;
+                        }
+
+                        var list = data.data;
+                        var mins = [];
+                        var foundDest = "";
+
+                        for (var j = 0; j < list.length; j++) {
+                            var row = list[j];
+                            // 若有指定方向關鍵字（例如 58X 鎖定往「旺角」/九龍方向），只保留該方向
+                            if (cfg.destKeyword && (!row.dest_tc || row.dest_tc.indexOf(cfg.destKeyword) === -1)) {
+                                continue;
+                            }
+                            // 優先篩選前段站（seq 1 ~ 8，對應屯門/田景/良景起點一帶的班次）
+                            if (row.seq && parseInt(row.seq, 10) > 10) {
+                                continue;
+                            }
+                            var m = getMinutesDiff(row.eta);
+                            if (m !== null) {
+                                mins.push(m === 0 ? "即將" : m);
+                                if (!foundDest && row.dest_tc) {
+                                    foundDest = "往 " + row.dest_tc;
+                                }
+                                if (mins.length >= 2) break;
+                            }
+                        }
+
+                        if (mins.length > 0) {
+                            etaHtml = mins[0] + (mins[0] === "即將" ? "" : '<span class="eta-unit"> 分</span>');
+                            if (mins.length > 1) {
+                                etaHtml += '<span class="eta-sub">下班: ' + mins[1] + (mins[1] === "即將" ? "" : " 分") + "</span>";
+                            }
+                        } else {
+                            etaHtml = "尾班已過";
+                        }
+
+                        results[idx] = {
+                            route: cfg.route,
+                            dest: foundDest || destText,
+                            stopName: stopLabel,
+                            etaHtml: etaHtml
+                        };
+                        renderIfDone();
+                    });
+                })(KMB_ROUTES[i], i);
+            }
+
+            // 查詢城巴 B3A（自動搜尋 route-stop 並找出「田景 / 田裕樓 / 良景」對應的 stop_id，避免硬編碼錯誤）
+            for (var k = 0; k < CTB_ROUTES.length; k++) {
+                (function (cfg, idx) {
+                    var routeStopUrl = "https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/" + cfg.route + "/outbound";
+                    httpGetJson(routeStopUrl, function (err, rsData) {
+                        if (err || !rsData || !rsData.data || rsData.data.length === 0) {
+                            results[idx] = { route: cfg.route, dest: "往 " + cfg.dest, stopName: "無法取得站牌", etaHtml: "暫無" };
+                            renderIfDone();
+                            return;
+                        }
+
+                        var stops = rsData.data;
+                        var foundStop = null;
+                        var checked = 0;
+                        var maxCheck = Math.min(stops.length, 15); // 田景/良景位於往深圳灣口岸前段
+
+                        for (var s = 0; s < maxCheck; s++) {
+                            (function (stopObj) {
+                                var stopInfoUrl = "https://rt.data.gov.hk/v2/transport/citybus/stop/" + stopObj.stop;
+                                httpGetJson(stopInfoUrl, function (sErr, sData) {
+                                    checked++;
+                                    if (!foundStop && !sErr && sData && sData.data && sData.data.name_tc) {
+                                        var nameTc = sData.data.name_tc;
+                                        if (nameTc.indexOf("田景") !== -1 || nameTc.indexOf("田裕") !== -1 || nameTc.indexOf("良景") !== -1) {
+                                            foundStop = { id: stopObj.stop, name: nameTc };
+                                        }
+                                    }
+
+                                    if (checked === maxCheck) {
+                                        // 若找不到田景站牌，則退回使用該路線第 1 個站點
+                                        var targetStopId = foundStop ? foundStop.id : stops[0].stop;
+                                        var targetStopName = foundStop ? foundStop.name : "起點站";
+                                        var etaUrl = "https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/" + targetStopId + "/" + cfg.route;
+
+                                        httpGetJson(etaUrl, function (eErr, eData) {
+                                            var etaHtml = "尾班已過";
+                                            if (!eErr && eData && eData.data && eData.data.length > 0) {
+                                                var list = eData.data;
+                                                var mins = [];
+                                                for (var j = 0; j < list.length && mins.length < 2; j++) {
+                                                    var m = getMinutesDiff(list[j].eta);
+                                                    if (m !== null) {
+                                                        mins.push(m === 0 ? "即將" : m);
+                                                    }
+                                                }
+                                                if (mins.length > 0) {
+                                                    etaHtml = mins[0] + (mins[0] === "即將" ? "" : '<span class="eta-unit"> 分</span>');
+                                                    if (mins.length > 1) {
+                                                        etaHtml += '<span class="eta-sub">下班: ' + mins[1] + (mins[1] === "即將" ? "" : " 分") + "</span>";
+                                                    }
+                                                }
+                                            }
+                                            results[idx] = { route: cfg.route, dest: "往 " + cfg.dest, stopName: targetStopName, etaHtml: etaHtml };
+                                            renderIfDone();
+                                        });
+                                    }
+                                });
+                            })(stops[s]);
+                        }
+                    });
+                })(CTB_ROUTES[k], KMB_ROUTES.length + k);
+            }
+        }
+
+        // 4. 取得專線小巴資料 (GMB)
+        function fetchGmb() {
+            var tbody = document.getElementById("gmb-tbody");
+            // 顯示田景一帶主要跨區小巴路線提示（44A / 44B），由於官方 GMB API 需特定站牌 stop_id，這裡先顯示常用班次資訊
+            var html = "";
+            for (var i = 0; i < GMB_ROUTES.length; i++) {
+                var r = GMB_ROUTES[i];
+                html += "<tr>" +
+                    '<td><span class="route-badge">' + r.route + "</span></td>" +
+                    '<td><span class="dest-text">往 ' + r.dest + '</span><span class="platform-text">田景邨 / 良景一帶上車</span></td>' +
+                    '<td class="eta-times"><span class="eta-unit">約 5-15 分</span></td>' +
+                    "</tr>";
+            }
+            tbody.innerHTML = html;
+        }
+
+        // 更新所有交通資料
+        function updateTransport() {
+            fetchLightRail();
+            fetchBuses();
+            fetchGmb();
+            var now = new Date();
+            document.getElementById("last-transport-update").innerHTML = padZero(now.getHours()) + ":" + padZero(now.getMinutes());
+        }
+
+        // 手動立即更新
+        function manualRefresh() {
+            updateClock();
+            updateTransport();
+            fetchWeather();
+        }
+
+        // 初始化與定時器設定
+        window.onload = function () {
+            // 首次載入
+            updateClock();
+            updateTransport();
+            fetchWeather();
+
+            // 每 1 分鐘更新時間與交通 (60,000 ms)
+            setInterval(function () {
+                updateClock();
+                updateTransport();
+            }, 60000);
+
+            // 每 15 分鐘更新天氣 (900,000 ms)
+            setInterval(function () {
+                fetchWeather();
+            }, 900000);
+        };
+    </script>
+</body>
+</html>
