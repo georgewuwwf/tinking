@@ -278,6 +278,7 @@
         <div class="footer-left">
             <div>最後交通更新：<span id="last-transport-update">--:--</span>（每1分鐘自動更新）</div>
             <div>最後天氣更新：<span id="last-weather-update">--:--</span>（每15分鐘自動更新）</div>
+            <div id="api-debug-status" style="margin-top: 4px; font-weight: bold;">連線狀態：檢查中...</div>
         </div>
         <div class="footer-right">
             <button type="button" class="refresh-btn" onclick="manualRefresh()">立即更新</button>
@@ -326,6 +327,17 @@
         // 數字補零工具函式
         function padZero(num) {
             return num < 10 ? "0" + num : "" + num;
+        }
+
+        // 記錄並顯示各 API 連線狀態（方便確認預覽環境是否被擋或逾時）
+        var apiStatus = { weather: "-", lrt: "-", kmb: "-", ctb: "-" };
+        function updateApiStatusDisplay() {
+            var el = document.getElementById("api-debug-status");
+            if (!el) return;
+            el.innerHTML = "API 狀態｜天氣: " + apiStatus.weather +
+                " | 輕鐵: " + apiStatus.lrt +
+                " | 九巴: " + apiStatus.kmb +
+                " | 城巴: " + apiStatus.ctb;
         }
 
         // 相容 Kindle 瀏覽器的 XMLHttpRequest GET JSON 函式
@@ -378,9 +390,13 @@
                 var descEl = document.getElementById("weather-desc");
                 var tempEl = document.getElementById("weather-temp");
                 if (err || !data) {
-                    descEl.innerHTML = "暫時無法取得天文台天氣資料";
+                    apiStatus.weather = err ? err.message : "無資料";
+                    updateApiStatusDisplay();
+                    descEl.innerHTML = "暫時無法取得天文台天氣資料 (" + apiStatus.weather + ")";
                     return;
                 }
+                apiStatus.weather = "OK";
+                updateApiStatusDisplay();
 
                 // 尋找屯門區氣溫，若無則取天文台總部
                 var tempVal = "--";
@@ -424,9 +440,13 @@
             httpGetJson(url, function (err, data) {
                 var tbody = document.getElementById("lrt-tbody");
                 if (err || !data || !data.platform_list) {
-                    tbody.innerHTML = '<tr><td colspan="3">暫時無法取得輕鐵資料，將於下一分鐘重試。</td></tr>';
+                    apiStatus.lrt = err ? err.message : "格式不符";
+                    updateApiStatusDisplay();
+                    tbody.innerHTML = '<tr><td colspan="3">暫時無法取得輕鐵資料 (' + apiStatus.lrt + ')，將於下一分鐘重試。</td></tr>';
                     return;
                 }
+                apiStatus.lrt = "OK";
+                updateApiStatusDisplay();
 
                 var groups = {};
                 var groupKeys = [];
@@ -438,7 +458,7 @@
                     var routes = plat.route_list || [];
                     for (var r = 0; r < routes.length; r++) {
                         var rt = routes[r];
-                        var routeNo = rt.route_no;
+                        var routeNo = (rt.route_no || "").replace(/\s+/g, "");
                         // 僅顯示指定路線
                         var isTarget = false;
                         for (var t = 0; t < LRT_TARGETS.length; t++) {
@@ -449,22 +469,33 @@
                         }
                         if (!isTarget) continue;
 
-                        var destCh = rt.dest_ch || rt.dest_en || "";
+                        var destCh = (rt.dest_ch || rt.dest_en || "").replace(/\s+/g, "");
+                        var rawTime = rt.time_ch || rt.time_en || "";
+                        // 針對 507 路線：田景是 507 總站，只要有時間就直接歸入 507 往屯門碼頭顯示
+                        if (routeNo === "507") {
+                            // 若該筆為空時間且已有其他有效時間，則略過
+                            if (rawTime === "" && groups["507_屯門碼頭"] && groups["507_屯門碼頭"].times.length > 0) {
+                                continue;
+                            }
+                            destCh = "屯門碼頭";
+                        }
                         var key = routeNo + "_" + destCh;
-                        var timeText = rt.time_ch || rt.time_en || "-";
+                        var timeText = rawTime || "-";
                         // 簡化顯示文字
-                        timeText = timeText.replace("分鐘", "分").replace("正在離開", "離開").replace("即將抵達", "即將");
+                        timeText = timeText.replace("分鐘", "分").replace("正在離開", "離開").replace("即將抵達", "即將").replace("min", "分");
 
                         if (!groups[key]) {
                             groups[key] = {
                                 route: routeNo,
-                                dest: destCh,
+                                dest: destCh || "總站 / 待開",
                                 platform: platNo,
                                 times: []
                             };
                             groupKeys.push(key);
+                        } else if (routeNo === "507" && groups[key].times.length === 0 && platNo) {
+                            groups[key].platform = platNo;
                         }
-                        if (groups[key].times.length < 2) {
+                        if (timeText !== "-" && groups[key].times.length < 2) {
                             groups[key].times.push(timeText);
                         }
                     }
@@ -475,10 +506,12 @@
                     groups["507_屯門碼頭"] = {
                         route: "507",
                         dest: "屯門碼頭",
-                        platform: "2",
-                        times: ["暫無資料"]
+                        platform: "1 / 2",
+                        times: ["API未回傳"]
                     };
                     groupKeys.push("507_屯門碼頭");
+                } else if (groups["507_屯門碼頭"].times.length === 0) {
+                    groups["507_屯門碼頭"].times.push("API未回傳");
                 }
 
                 // 依照預設雙向順序排序
@@ -491,23 +524,60 @@
                     return a < b ? -1 : (a > b ? 1 : 0);
                 });
 
-                var html = "";
-                for (var k = 0; k < groupKeys.length; k++) {
-                    var g = groups[groupKeys[k]];
-                    var etaHtml = g.times[0] || "-";
-                    if (g.times.length > 1) {
-                        etaHtml += '<span class="eta-sub">下班: ' + g.times[1] + "</span>";
+                function renderLrtTable() {
+                    var html = "";
+                    for (var k = 0; k < groupKeys.length; k++) {
+                        var g = groups[groupKeys[k]];
+                        var etaHtml = g.times[0] || "-";
+                        if (g.times.length > 1) {
+                            etaHtml += '<span class="eta-sub">下班: ' + g.times[1] + "</span>";
+                        }
+                        html += "<tr>" +
+                            '<td><span class="route-badge">' + g.route + "</span></td>" +
+                            '<td><span class="dest-text">往 ' + g.dest + '</span><span class="platform-text">' + g.platform + (g.platform.toString().indexOf("參考") === -1 ? " 號月台" : "") + "</span></td>" +
+                            '<td class="eta-times">' + etaHtml + "</td>" +
+                            "</tr>";
                     }
-                    html += "<tr>" +
-                        '<td><span class="route-badge">' + g.route + "</span></td>" +
-                        '<td><span class="dest-text">往 ' + g.dest + '</span><span class="platform-text">' + g.platform + " 號月台</span></td>" +
-                        '<td class="eta-times">' + etaHtml + "</td>" +
-                        "</tr>";
+                    if (html === "") {
+                        html = '<tr><td colspan="3">目前沒有輕鐵班次資料。</td></tr>';
+                    }
+                    tbody.innerHTML = html;
                 }
-                if (html === "") {
-                    html = '<tr><td colspan="3">目前沒有輕鐵班次資料。</td></tr>';
+
+                // 若田景站 API 未回傳 507，自動查詢下一站「良景站 (station_id=140)」取得 507 往屯門碼頭班次作為備援
+                var need507Fallback = (groups["507_屯門碼頭"].times.length === 1 && groups["507_屯門碼頭"].times[0] === "API未回傳");
+                if (need507Fallback) {
+                    renderLrtTable(); // 先渲染其他已取得的路線
+                    var fallbackUrl = "https://rt.data.gov.hk/v1/transport/mtr/lrt/getSchedule?station_id=140";
+                    httpGetJson(fallbackUrl, function (fErr, fData) {
+                        if (!fErr && fData && fData.platform_list) {
+                            var fTimes = [];
+                            for (var fp = 0; fp < fData.platform_list.length; fp++) {
+                                var fRoutes = fData.platform_list[fp].route_list || [];
+                                for (var fr = 0; fr < fRoutes.length; fr++) {
+                                    var frt = fRoutes[fr];
+                                    var fRouteNo = (frt.route_no || "").replace(/\s+/g, "");
+                                    if (fRouteNo === "507") {
+                                        var fRaw = frt.time_ch || frt.time_en || "";
+                                        if (fRaw) {
+                                            fRaw = fRaw.replace("分鐘", "分").replace("正在離開", "離開").replace("即將抵達", "即將").replace("min", "分");
+                                            if (fTimes.length < 2) {
+                                                fTimes.push(fRaw);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (fTimes.length > 0) {
+                                groups["507_屯門碼頭"].times = fTimes;
+                                groups["507_屯門碼頭"].platform = "參考下一站(良景)時間";
+                                renderLrtTable();
+                            }
+                        }
+                    });
+                } else {
+                    renderLrtTable();
                 }
-                tbody.innerHTML = html;
             });
         }
 
@@ -558,10 +628,14 @@
                         var stopLabel = "田景 / 良景一帶";
 
                         if (err || !data || !data.data || data.data.length === 0) {
-                            results[idx] = { route: cfg.route, dest: destText, stopName: "無法連線", etaHtml: "暫無" };
+                            apiStatus.kmb = err ? err.message : "無資料";
+                            updateApiStatusDisplay();
+                            results[idx] = { route: cfg.route, dest: destText, stopName: "無法連線 (" + apiStatus.kmb + ")", etaHtml: "暫無" };
                             renderIfDone();
                             return;
                         }
+                        apiStatus.kmb = "OK";
+                        updateApiStatusDisplay();
 
                         var list = data.data;
                         var mins = [];
@@ -613,10 +687,14 @@
                     var routeStopUrl = "https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/" + cfg.route + "/outbound";
                     httpGetJson(routeStopUrl, function (err, rsData) {
                         if (err || !rsData || !rsData.data || rsData.data.length === 0) {
-                            results[idx] = { route: cfg.route, dest: "往 " + cfg.dest, stopName: "無法取得站牌", etaHtml: "暫無" };
+                            apiStatus.ctb = err ? err.message : "無資料";
+                            updateApiStatusDisplay();
+                            results[idx] = { route: cfg.route, dest: "往 " + cfg.dest, stopName: "無法取得站牌 (" + apiStatus.ctb + ")", etaHtml: "暫無" };
                             renderIfDone();
                             return;
                         }
+                        apiStatus.ctb = "OK";
+                        updateApiStatusDisplay();
 
                         var stops = rsData.data;
                         var foundStop = null;
